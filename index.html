@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Stok Obat</title>
+<style>
+/* Warna: teal = aksi; merah/kuning/biru/hijau khusus status stok */
+:root{--bg:#f5fdff;--card:#fff;--fg:#10282e;--mut:#526a70;--line:#cfe9ee;--act:#007c91;--on:#fff;
+--bad:#b42318;--badbg:#ffe5e2;--warn:#855000;--warnbg:#fff0c2;--low:#1d4ed8;--lowbg:#e3edff;--ok:#126b38;--okbg:#dcf7e6;color-scheme:light}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.45 system-ui,sans-serif}
+main,header,nav{max-width:720px;margin:auto;padding-inline:16px}
+header{padding-block:16px 12px;background:#c9f4fb;border-radius:0 0 18px 18px}h1{font-size:20px;margin:0}h2{font-size:16px;margin:20px 0 8px}
+small,.mut{color:var(--mut)}
+body{padding-bottom:calc(84px + env(safe-area-inset-bottom,0px))}
+nav{position:fixed;z-index:5;bottom:0;left:0;right:0;display:flex;justify-content:space-around;gap:4px;background:#fff;border-top:1px solid var(--line);padding:8px 8px calc(8px + env(safe-area-inset-bottom,0px))}
+nav button{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;height:56px;padding:4px 0;border-color:transparent;color:var(--mut)}
+nav svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;pointer-events:none}
+nav span{display:none;font-size:11px;pointer-events:none}nav button[aria-current=page] span{display:block}
+.item.sediaan{padding:0 12px 0 0;min-height:82px;justify-content:flex-start;align-items:stretch;overflow:hidden}
+.sediaan>.strip{flex:none;width:22px;background:var(--s);color:#fff;display:flex;align-items:center;justify-content:center;writing-mode:vertical-rl;transform:rotate(180deg);font-size:10px;font-weight:700;text-transform:uppercase}
+/* strip diputar 180 derajat, jadi radius mengikuti kartu */
+.sediaan>div:nth-child(2){flex:1;align-self:center;padding-block:8px}.sediaan>.right{align-self:center}
+button,input,select{font:inherit;color:inherit;border:1px solid var(--line);border-radius:8px;background:var(--card);padding:8px 12px;min-width:0}
+button{cursor:pointer;white-space:nowrap}
+.primary,nav button[aria-current=page]{background:var(--act);border-color:var(--act);color:var(--on);font-weight:600}
+:focus-visible{outline:3px solid var(--act);outline-offset:1px}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.stat{border-radius:10px;padding:10px}.stat b{display:block;font-size:24px}
+.bad{background:var(--badbg);color:var(--bad)}.warn{background:var(--warnbg);color:var(--warn)}.low{background:var(--lowbg);color:var(--low)}.ok{background:var(--okbg);color:var(--ok)}
+.tag{border-radius:99px;padding:2px 8px;font-size:12px;font-weight:600;white-space:nowrap}
+.item{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-bottom:6px;display:flex;justify-content:space-between;gap:10px;align-items:center}
+.item>div{min-width:0;overflow-wrap:anywhere}.right{text-align:right;flex:none}
+form{display:grid;gap:10px;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px}
+label{display:grid;gap:4px;font-size:13px;color:var(--mut)}label>*{font-size:15px;color:var(--fg);width:100%}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}.row>*{flex:1}
+#msg{margin:0 0 8px;padding:8px 12px;border-radius:8px}#msg:empty{display:none}
+footer{margin:24px auto;font-size:13px}main{padding-top:12px}
+</style>
+</head>
+<body>
+<header><h1>Stok Obat</h1><small id="today"></small></header>
+<nav id="nav"></nav>
+<main><p id="msg" role="status"></p><div id="view"></div>
+<footer class="mut">Prototipe latihan. Data contoh bersifat rekaan; jangan masukkan data pasien.<br><button id="reset">Kembalikan data contoh</button> <button id="clear">Kosongkan data</button></footer></main>
+<script>
+const KATEGORI=["Analgesik, antipiretik & antiinflamasi","Antiinfeksi","Kardiovaskular","Antidiabetes","Saluran cerna","Saluran napas","Antialergi","Vitamin & mineral","Lainnya"];
+const SEDIAAN={Tablet:"#6d28d9",Kapsul:"#be185d",Sirup:"#92400e",Suspensi:"#0f766e","Salep/Krim":"#475569",Tetes:"#a21caf",Injeksi:"#312e81",Lainnya:"#57534e"};
+const jenis=o=>Object.keys(SEDIAAN).find(k=>k.split("/").some(n=>o.bentuk.toLowerCase().includes(n.toLowerCase())))||"Lainnya";
+const BATAS_HARI=90, KEY="stok-obat-v1";
+const $=s=>document.querySelector(s);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const iso=d=>new Date(d.getTime()-d.getTimezoneOffset()*6e4).toISOString().slice(0,10);
+const today=()=>iso(new Date());
+const plus=n=>iso(new Date(Date.now()+n*864e5));
+const tgl=s=>new Date(s+"T00:00").toLocaleDateString("id-ID",{day:"numeric",month:"short",year:"numeric"});
+const sisaHari=s=>Math.round((Date.parse(s)-Date.parse(today()))/864e5);
+
+function contoh(){
+  const d={obat:[],batch:[],log:[]};
+  [["Parasetamol 500 mg","Tablet",0,50,200,400],["Ibuprofen 400 mg","Tablet",0,30,60,60],["Amoksisilin 500 mg","Kapsul",1,40,100,-10],
+   ["Amlodipin 5 mg","Tablet",2,30,20,300],["Metformin 500 mg","Tablet",3,50,150,500],["Antasida","Suspensi (botol)",4,10,25,45],
+   ["Salbutamol 2 mg","Tablet",5,30,90,250],["Cetirizin 10 mg","Tablet",6,20,15,200],["Vitamin C 50 mg","Tablet",7,50,300,600]
+  ].forEach(([nama,bentuk,k,min,qty,hari],i)=>{
+    d.obat.push({id:i+1,nama,bentuk,kat:KATEGORI[k],min});
+    d.batch.push({id:i+1,obat:i+1,no:"CTH-"+(i+1),exp:plus(hari),qty});
+    d.log.push({tgl:today(),jenis:"Masuk",obat:i+1,no:"CTH-"+(i+1),qty,ket:"Data contoh"});
+  });
+  return d;
+}
+let db;
+try{db=JSON.parse(localStorage.getItem(KEY))}catch(e){}
+if(!db||!db.obat)db=contoh();
+function simpan(){try{localStorage.setItem(KEY,JSON.stringify(db))}catch(e){pesan("Data tidak bisa disimpan di browser ini.","bad")}}
+
+const obat=id=>db.obat.find(o=>o.id==id);
+const status=b=>{const n=sisaHari(b.exp);return n<0?["bad","Kedaluwarsa"]:n<=BATAS_HARI?["warn",n+" hari lagi"]:["ok","Aman"]};
+const batchAktif=id=>db.batch.filter(b=>b.qty>0&&(id==null||b.obat==id)).sort((a,b)=>a.exp.localeCompare(b.exp));
+const stok=id=>batchAktif(id).filter(b=>sisaHari(b.exp)>=0).reduce((s,b)=>s+b.qty,0); // stok layak pakai
+const tag=(c,t)=>`<span class="tag ${c}">${t}</span>`;
+function pesan(t,c="ok"){$("#msg").textContent=t;$("#msg").className=c}
+const baris=(kiri,kanan,o)=>{const j=jenis(o);return `<div class="item sediaan" style="--s:${SEDIAAN[j]}"><span class="strip">${j}</span><div>${kiri}</div><div class="right">${kanan}</div></div>`};
+const barisBatch=b=>{const o=obat(b.obat),s=status(b);return baris(`<b>${esc(o.nama)}</b><br><small>Batch ${esc(b.no)} · ED ${tgl(b.exp)} · ${b.qty}</small>`,tag(...s),o)};
+const opsiObat=()=>db.obat.map(o=>`<option value="${o.id}">${esc(o.nama)} (stok ${stok(o.id)})</option>`).join("");
+const opsiKat=()=>KATEGORI.map(k=>`<option>${esc(k)}</option>`).join("");
+let tab="Beranda",filter="",cari="";
+
+const IKON={Beranda:'<path d="M3 11l9-8 9 8M5 10v10h14V10M10 20v-6h4v6"/>',
+Obat:'<rect x="2" y="8" width="20" height="8" rx="4" transform="rotate(-45 12 12)"/><path d="M9 9l6 6"/>',
+Masuk:'<path d="M12 3v12M7 10l5 5 5-5M4 21h16"/>',
+Keluar:'<path d="M12 15V3M7 8l5-5 5 5M4 21h16"/>',
+Riwayat:'<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/>'};
+const views={
+Beranda(){
+  const b=batchAktif(),ed=b.filter(x=>status(x)[0]=="bad"),near=b.filter(x=>status(x)[0]=="warn"),low=db.obat.filter(o=>stok(o.id)<=o.min);
+  return `<div class="stats"><div class="stat bad"><b>${ed.length}</b>batch kedaluwarsa</div><div class="stat warn"><b>${near.length}</b>batch ≤ ${BATAS_HARI} hari</div><div class="stat low"><b>${low.length}</b>obat menipis</div></div>
+  <div class="row"><button class="primary" data-go="Masuk">+ Obat masuk</button><button class="primary" data-go="Keluar">− Obat keluar</button></div>
+  <h2>Perlu ditindak</h2>${[...ed,...near].map(barisBatch).join("")||'<p class="mut">Tidak ada batch yang mendekati kedaluwarsa.</p>'}
+  <h2>Stok menipis</h2>${low.map(o=>baris(`<b>${esc(o.nama)}</b><br><small>Minimum ${o.min}</small>`,tag("low","Sisa "+stok(o.id)),o)).join("")||'<p class="mut">Semua stok di atas minimum.</p>'}`;
+},
+Obat(){
+  return `<div class="row" style="margin:0"><input id="cari" placeholder="Cari nama obat" aria-label="Cari nama obat" value="${esc(cari)}"><select id="filter" aria-label="Kategori terapi"><option value="">Semua kategori</option>${KATEGORI.map(k=>`<option ${k==filter?"selected":""}>${esc(k)}</option>`).join("")}</select></div>
+  <div id="daftar">${daftar()}</div>
+  <h2>Tambah obat baru</h2><form id="fObat"><label>Nama dan kekuatan<input name="nama" required></label><label>Bentuk sediaan<select name="bentuk">${Object.keys(SEDIAAN).map(k=>`<option>${k}</option>`).join("")}</select></label><label>Kategori terapi<select name="kat">${opsiKat()}</select></label><label>Stok minimum<input name="min" type="number" min="0" step="1" required></label><button class="primary">Simpan obat</button></form>`;
+},
+Masuk(){
+  return `<h2>Obat masuk</h2><form id="fMasuk"><label>Obat<select name="obat" required>${opsiObat()}</select></label><label>Nomor batch<input name="no" required></label><label>Tanggal kedaluwarsa<input name="exp" type="date" required></label><label>Jumlah<input name="qty" type="number" min="1" step="1" required></label><label>Pemasok / keterangan<input name="ket"></label><button class="primary">Catat obat masuk</button></form><p class="mut">Obat belum terdaftar? Tambahkan lewat menu Obat.</p>`;
+},
+Keluar(){
+  return `<h2>Obat keluar</h2><form id="fKeluar"><label>Obat<select name="obat" id="pilih" required>${opsiObat()}</select></label><label>Batch (urutan FEFO, ED terdekat di atas)<select name="batch" id="batch" required></select></label><label>Alasan<select name="alasan" id="alasan"><option>Pemakaian</option><option>Retur</option><option>Pemusnahan</option><option>Koreksi</option></select></label><label>Jumlah<input name="qty" type="number" min="1" step="1" required></label><label>Keterangan<input name="ket"></label><button class="primary">Catat obat keluar</button></form>`;
+},
+Riwayat(){
+  return `<h2>Riwayat transaksi</h2>${[...db.log].reverse().map(l=>baris(`<b>${esc(obat(l.obat).nama)}</b><br><small>${tgl(l.tgl)} · Batch ${esc(l.no)}${l.ket?" · "+esc(l.ket):""}</small>`,tag(l.jenis=="Masuk"?"ok":"low",(l.jenis=="Masuk"?"+":"−")+l.qty)+`<br><small>${l.jenis}</small>`,obat(l.obat))).join("")||'<p class="mut">Belum ada transaksi.</p>'}`;
+}};
+
+function daftar(){
+  return KATEGORI.filter(k=>!filter||k==filter).map(k=>{
+    const list=db.obat.filter(o=>o.kat==k&&o.nama.toLowerCase().includes(cari.toLowerCase()));
+    return list.length?`<h2>${esc(k)}</h2>`+list.map(o=>{const s=stok(o.id),ada=batchAktif(o.id);
+      const t=ada.some(b=>status(b)[0]=="bad")?tag("bad","Ada kedaluwarsa"):s<=o.min?tag("low","Menipis"):ada.some(b=>status(b)[0]=="warn")?tag("warn","Dekat ED"):tag("ok","Aman");
+      return baris(`<b>${esc(o.nama)}</b><br><small>${esc(o.bentuk)} · stok layak ${s} · min ${o.min}</small>`,t,o)}).join(""):"";
+  }).join("")||'<p class="mut">Tidak ada obat yang cocok.</p>';
+}
+function isiBatch(){
+  const sel=$("#batch");if(!sel)return;
+  const pakai=$("#alasan").value=="Pemakaian";
+  const list=batchAktif($("#pilih").value).filter(b=>!pakai||sisaHari(b.exp)>=0);
+  sel.innerHTML=list.map(b=>`<option value="${b.id}">${esc(b.no)} · ED ${tgl(b.exp)} · sisa ${b.qty}</option>`).join("")||'<option value="">Tidak ada batch yang bisa dikeluarkan</option>';
+}
+function render(){
+  $("#today").textContent=new Date().toLocaleDateString("id-ID",{dateStyle:"full"});
+  $("#nav").innerHTML=Object.keys(views).map(v=>`<button data-go="${v}" aria-label="${v}" title="${v}" ${v==tab?'aria-current="page"':""}><svg viewBox="0 0 24 24" aria-hidden="true">${IKON[v]}</svg><span>${v}</span></button>`).join("");
+  $("#view").innerHTML=views[tab]();isiBatch();
+}
+document.addEventListener("click",e=>{const g=e.target.dataset.go;if(g){tab=g;pesan("");render();scrollTo(0,0)}});
+document.addEventListener("input",e=>{if(e.target.id=="cari"){cari=e.target.value;$("#daftar").innerHTML=daftar()}});
+document.addEventListener("change",e=>{
+  if(e.target.id=="filter"){filter=e.target.value;$("#daftar").innerHTML=daftar()}
+  if(e.target.id=="pilih"||e.target.id=="alasan")isiBatch();
+});
+document.addEventListener("submit",e=>{
+  e.preventDefault();
+  const f=Object.fromEntries(new FormData(e.target)),id=e.target.id,qty=Number(f.qty);
+  const gagal=t=>{pesan(t,"bad");scrollTo(0,0)};
+  if(id=="fObat"){
+    const nama=f.nama.trim();
+    if(!nama||!f.bentuk.trim())return gagal("Nama dan bentuk sediaan wajib diisi.");
+    if(db.obat.some(o=>o.nama.toLowerCase()==nama.toLowerCase()))return gagal("Obat dengan nama itu sudah terdaftar.");
+    db.obat.push({id:Date.now(),nama,bentuk:f.bentuk.trim(),kat:f.kat,min:Number(f.min)});
+  }else{
+    if(!obat(f.obat))return gagal("Tambahkan obat dulu lewat menu Obat.");
+    if(!Number.isInteger(qty)||qty<1)return gagal("Jumlah harus bilangan bulat minimal 1.");
+    if(id=="fMasuk"){
+      const no=f.no.trim();
+      if(!no)return gagal("Nomor batch wajib diisi.");
+      if(f.exp<today())return gagal("Batch sudah kedaluwarsa, tidak bisa diterima.");
+      let b=db.batch.find(b=>b.obat==f.obat&&b.no.toLowerCase()==no.toLowerCase());
+      if(b&&b.exp!=f.exp)return gagal("Batch ini sudah tercatat dengan tanggal kedaluwarsa "+tgl(b.exp)+". Periksa kembali.");
+      if(b)b.qty+=qty;else db.batch.push({id:Date.now(),obat:Number(f.obat),no,exp:f.exp,qty});
+      db.log.push({tgl:today(),jenis:"Masuk",obat:Number(f.obat),no,qty,ket:f.ket.trim()});
+    }else{
+      const b=db.batch.find(b=>b.id==f.batch);
+      if(!b)return gagal("Tidak ada batch yang bisa dikeluarkan.");
+      if(qty>b.qty)return gagal("Jumlah melebihi sisa batch ("+b.qty+").");
+      if(f.alasan=="Pemakaian"&&sisaHari(b.exp)<0)return gagal("Batch kedaluwarsa tidak boleh dipakai.");
+      b.qty-=qty;
+      db.log.push({tgl:today(),jenis:"Keluar",obat:b.obat,no:b.no,qty,ket:[f.alasan,f.ket.trim()].filter(Boolean).join(": ")});
+    }
+  }
+  pesan("Tersimpan.");simpan();render();scrollTo(0,0);
+});
+// tombol dua kali tekan sebagai konfirmasi
+function konfirmasi(sel,aksi){const el=$(sel),asli=el.textContent;el.onclick=()=>{
+  if(el.dataset.yakin){delete el.dataset.yakin;el.textContent=asli;aksi();simpan();render()}
+  else{el.dataset.yakin=1;el.textContent="Tekan lagi untuk yakin";setTimeout(()=>{delete el.dataset.yakin;el.textContent=asli},4000)}}}
+konfirmasi("#reset",()=>{db=contoh();pesan("Data contoh dikembalikan.")});
+konfirmasi("#clear",()=>{db={obat:[],batch:[],log:[]};pesan("Data dikosongkan.")});
+render();
+</script>
+</body>
+</html>
